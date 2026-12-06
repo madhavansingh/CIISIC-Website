@@ -6,13 +6,13 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { 
   Building2, Settings, FileText, CheckCircle, ArrowLeft, 
-  ArrowRight, ShieldAlert, UploadCloud, X, Check, Sparkles, ChevronRight,
+  ArrowRight, ShieldAlert, Check, Sparkles, ChevronRight, Link2,
   UserRound, Copy
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { DifficultyLevel, PublicIndustry } from '../types';
 import {
-  uploadFile, uploadPublicDocument, fetchPublicIndustries,
+  fetchPublicIndustries,
   submitPublicProblem, toBackendProblemFields
 } from '../lib/api';
 import { usePageTitle } from '../lib/usePageTitle';
@@ -66,7 +66,20 @@ const formSchema = z.object({
   budget: z.string().min(1, 'Budget / Funding Offered is required'),
   deadline: z.string().min(1, 'Expected Solution Deadline is required'),
   additionalNotes: z.string().optional(),
+  documentLink: z.union([
+    z.string().url('Enter a valid HTTPS document link').refine(value => value.toLowerCase().startsWith('https://'), 'Document link must use HTTPS'),
+    z.literal('')
+  ]),
+  documentLinkConfirmed: z.boolean(),
   declarationAccepted: z.boolean().refine(val => val === true, 'You must accept the declaration to submit')
+}).superRefine((data, ctx) => {
+  if (data.documentLink.trim() && !data.documentLinkConfirmed) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['documentLinkConfirmed'],
+      message: 'Please confirm that the shared document link is publicly accessible.'
+    });
+  }
 });
 
 type FormFields = z.infer<typeof formSchema>;
@@ -83,8 +96,6 @@ export const SubmitProblem: React.FC = () => {
   useScrollIntoViewOnChange(stepperRef, currentStep);
   const [isConfirming, setIsConfirming] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
-  const [dragOver, setDragOver] = useState(false);
 
   // Public submission: organisation dropdown + result screen
   const [industries, setIndustries] = useState<PublicIndustry[]>([]);
@@ -123,12 +134,15 @@ export const SubmitProblem: React.FC = () => {
       difficultyLevel: 'Medium',
       budget: '',
       deadline: '',
+      documentLink: '',
+      documentLinkConfirmed: false,
       declarationAccepted: false
     }
   });
 
   const orgChoice = watch('orgChoice');
   const phoneVisibility = watch('phoneVisibility');
+  const documentLink = watch('documentLink');
   const isOtherOrg = orgChoice === OTHER_ORG;
   const isRegisteredOrg = !!orgChoice && orgChoice !== OTHER_ORG && orgChoice !== OWN_ORG;
 
@@ -236,19 +250,14 @@ export const SubmitProblem: React.FC = () => {
 
   // Final submission processing
   const onFormSubmit = async (data: FormFields) => {
+    if (data.documentLink.trim() && !data.documentLinkConfirmed) {
+      setError('documentLinkConfirmed', { message: 'Please confirm that the shared document link is publicly accessible.' });
+      setIsConfirming(false);
+      showToast('Confirm that the shared document link is publicly accessible before submitting.', 'error');
+      return;
+    }
     setIsSubmitting(true);
     try {
-      let attachmentUrl: string | undefined = undefined;
-
-      if (uploadedFile) {
-        showToast('Uploading document attachment...', 'info');
-        const uploadRes = isIndustryUser
-          ? await uploadFile(uploadedFile, 'DOCUMENT')
-          : await uploadPublicDocument(uploadedFile);
-        attachmentUrl = uploadRes.url;
-      }
-
-
       const submission = {
         company: {
           industryName: data.industryName,
@@ -282,7 +291,8 @@ export const SubmitProblem: React.FC = () => {
           additionalNotes: data.additionalNotes?.trim() || '',
           budget: data.budget.trim(),
           deadline: data.deadline,
-          fileAttachmentName: attachmentUrl,
+          // Persist the external URL through the existing attachmentUrls backend field.
+          fileAttachmentName: data.documentLink.trim() || undefined,
           declarationAccepted: data.declarationAccepted
         }
       };
@@ -325,46 +335,13 @@ export const SubmitProblem: React.FC = () => {
     }
   };
 
-  // File Upload Handlers
-  // Only PDFs up to 10MB are accepted by the server
-  const acceptFile = (file: File) => {
-    if (file.type !== 'application/pdf') {
-      showToast('Please attach a PDF document.', 'error');
-      return;
+  const handleDocumentLinkChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const nextLink = event.target.value;
+    if (nextLink !== getValues('documentLink')) {
+      setValue('documentLinkConfirmed', false, { shouldDirty: true });
+      clearErrors('documentLinkConfirmed');
     }
-    if (file.size > 10 * 1024 * 1024) {
-      showToast('The attachment must be 10MB or smaller.', 'error');
-      return;
-    }
-    setUploadedFile(file);
-    showToast(`Selected file: ${file.name}`, 'info');
-  };
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      acceptFile(e.target.files[0]);
-    }
-  };
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    setDragOver(true);
-  };
-
-  const handleDragLeave = () => {
-    setDragOver(false);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setDragOver(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      acceptFile(e.dataTransfer.files[0]);
-    }
-  };
-
-  const removeFile = () => {
-    setUploadedFile(null);
+    setValue('documentLink', nextLink, { shouldValidate: true });
   };
 
   const allValues = getValues();
@@ -925,57 +902,39 @@ export const SubmitProblem: React.FC = () => {
                     ></textarea>
                   </div>
 
-                  {/* File Upload Component */}
+                  {/* Supporting document link */}
                   <div className="space-y-2">
-                    <label className="block text-sm font-bold text-stone-700">Supporting Data Sheet / Attachment</label>
+                    <label className="block text-sm font-bold text-stone-700">Supporting Document Link</label>
                     <DocumentAccessNotice viewers="CII officials and partner institutions" />
-                    
-                    <div 
-                      onDragOver={handleDragOver}
-                      onDragLeave={handleDragLeave}
-                      onDrop={handleDrop}
-                      className={`border-2 border-dashed rounded-2xl p-6 text-center transition-all ${
-                        dragOver 
-                          ? 'border-[#063028] bg-[#edf4f0]' 
-                          : uploadedFile 
-                          ? 'border-emerald-400 bg-emerald-50/50' 
-                          : 'border-stone-300 bg-stone-50/60 hover:bg-stone-50'
-                      }`}
-                    >
+                    <label htmlFor="documentLink" className="block text-sm font-bold text-stone-700">Google Drive / OneDrive Document Link</label>
+                    <div className="relative">
+                      <Link2 aria-hidden="true" className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-stone-400" />
                       <input
-                        type="file"
-                        id="file-upload"
-                        className="sr-only"
-                        onChange={handleFileChange}
-                        accept=".pdf,application/pdf"
+                        id="documentLink"
+                        type="url"
+                        {...register('documentLink')}
+                        onChange={handleDocumentLinkChange}
+                        placeholder="Paste your Google Drive or OneDrive sharing link here"
+                        className="block w-full rounded-xl border border-stone-300 bg-white py-3 pl-12 pr-4 text-base text-stone-900 focus:border-[#063028] focus:outline-none focus:ring-2 focus:ring-[#063028]/10"
                       />
-
-                      {uploadedFile ? (
-                        <div className="flex flex-col items-center gap-2">
-                          <div className="p-3 bg-emerald-100 rounded-full text-emerald-700">
-                            <Check className="h-6 w-6 font-bold" />
-                          </div>
-                          <p className="text-base font-bold text-stone-900">{uploadedFile.name}</p>
-                          <p className="text-sm text-stone-500 font-mono">({uploadedFile.size < 1024 * 1024 ? `${(uploadedFile.size / 1024).toFixed(1)} KB` : `${(uploadedFile.size / (1024 * 1024)).toFixed(2)} MB`})</p>
-                          <button
-                            type="button"
-                            onClick={removeFile}
-                            className="mt-2 text-sm font-bold text-red-600 hover:text-red-800 hover:underline flex items-center gap-1 cursor-pointer"
-                          >
-                            <X className="h-4 w-4" /> Remove File
-                          </button>
-                        </div>
-                      ) : (
-                        <label htmlFor="file-upload" className="cursor-pointer flex flex-col items-center gap-3">
-                          <UploadCloud className="h-10 w-10 text-stone-400" />
-                          <div>
-                            <span className="text-base font-bold text-[#c48825] hover:text-[#a6711c] underline">Click to upload</span>
-                            <span className="text-base text-stone-600"> or drag and drop</span>
-                          </div>
-                          <p className="text-xs text-stone-500">PDF only (Max 10MB)</p>
-                        </label>
-                      )}
                     </div>
+                    <p className="text-sm text-stone-600">Upload your supporting document to Google Drive or OneDrive, enable public link access, and paste the sharing link here.</p>
+                    {errors.documentLink && <p className="text-sm text-red-600">{errors.documentLink.message}</p>}
+                    {!!documentLink?.trim() && (
+                      <div className="space-y-1 pt-2">
+                        <label htmlFor="documentLinkConfirmed" className="flex cursor-pointer items-start gap-3 rounded-xl border border-red-300 bg-red-50 p-4 text-sm font-bold leading-relaxed text-red-700">
+                          <input
+                            type="checkbox"
+                            id="documentLinkConfirmed"
+                            {...register('documentLinkConfirmed')}
+                            className="mt-0.5 h-5 w-5 shrink-0 accent-red-600 focus:ring-red-600"
+                          />
+                          <span>I confirm that the shared document link is publicly accessible to anyone with the link, without requiring special access permissions or individual approval.</span>
+                        </label>
+                        {errors.documentLinkConfirmed && <p className="text-sm font-medium text-red-600">{errors.documentLinkConfirmed.message}</p>}
+                        <p className="pl-8 text-xs leading-relaxed text-stone-600">Ensure your Google Drive or OneDrive sharing settings are set to 'Anyone with the link – Viewer'. Anyone with the link should be able to open the document without requesting access.</p>
+                      </div>
+                    )}
                   </div>
 
                   <SubmissionDisclaimer />
@@ -1090,13 +1049,6 @@ export const SubmitProblem: React.FC = () => {
                     <h4 className="text-xs font-bold uppercase text-stone-500 tracking-wider">Technologies Requested</h4>
                     <p className="font-semibold text-stone-800 mt-1">{allValues.requiredTechnologiesStr}</p>
                   </div>
-
-                  {uploadedFile && (
-                    <div className="p-3.5 bg-emerald-50 rounded-xl border border-emerald-200 flex justify-between items-center">
-                      <span className="font-bold text-emerald-800">Attachment: {uploadedFile.name}</span>
-                      <span className="font-mono text-xs text-emerald-700">File attached</span>
-                    </div>
-                  )}
 
                 </div>
 

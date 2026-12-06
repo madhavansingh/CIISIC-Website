@@ -8,8 +8,8 @@ import { ComingUpSection } from '../components/landing/ComingUpSection';
 import { GetInvolvedSection } from '../components/landing/GetInvolvedSection';
 
 /**
- * The home page is kept short: a hero for students and visitors with the cells, a short About, problems open
- * right now, a preview of events and opportunities, event photos and key numbers,
+ * The home page is kept short: a hero for students and visitors with the cells, problems open
+ * right now, a short About, a preview of events and opportunities, event photos and key numbers,
  * then how to get involved.
  * Everything else has its own page (see the nav).
  */
@@ -17,8 +17,8 @@ export const Home: React.FC = () => {
   return (
     <div className="bg-[#faf8f4] min-h-screen font-sans selection:bg-[#c48825]/20 selection:text-[#063028] overflow-x-hidden">
       <HomeHero />
-      <AboutSummarySection />
       <FeaturedProblemsSection />
+      <AboutSummarySection />
       <ComingUpSection />
 
       {/* Event photos and key numbers */}
