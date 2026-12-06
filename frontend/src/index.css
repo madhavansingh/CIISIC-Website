@@ -113,6 +113,22 @@ body {
   animation: cellMarquee 34s linear infinite;
 }
 
+.featured-problem-card {
+  width: calc(100vw - 3rem);
+}
+
+@media (min-width: 640px) {
+  .featured-problem-card {
+    width: calc((min(1320px, 100vw) - 84px) / 2);
+  }
+}
+
+@media (min-width: 1024px) {
+  .featured-problem-card {
+    width: calc((min(1320px, 100vw) - 136px) / 3);
+  }
+}
+
 .cell-marquee-viewport:hover .cell-marquee,
 .cell-marquee-viewport:focus-within .cell-marquee {
   animation-play-state: paused;
@@ -132,6 +148,30 @@ body {
   }
   .cell-marquee ul[aria-hidden="true"] {
     display: none;
+  }
+
+  .featured-problem-marquee .cell-marquee > ul:first-child {
+    display: grid;
+    flex: 1 1 100%;
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+    column-gap: 1.25rem;
+  }
+
+  .featured-problem-marquee .featured-problem-card {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) and (min-width: 640px) {
+  .featured-problem-marquee .cell-marquee > ul:first-child {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) and (min-width: 1024px) {
+  .featured-problem-marquee .cell-marquee > ul:first-child {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

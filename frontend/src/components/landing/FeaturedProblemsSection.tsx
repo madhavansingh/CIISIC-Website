@@ -1,16 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { timeLeft } from '../../lib/problemDisplay';
 import { useApp } from '../../contexts/AppContext';
 import { ProblemStatement } from '../../types';
 
-// CII portal review (16 Nov 2026): up to 10 recent problem statements, in a slider
+// CII portal review (16 Nov 2026): up to 10 recent problem statements, in a marquee
 const MAX_FEATURED = 10;
 
 /**
- * The most recent problem statements CII has approved that are still open, in a sideways
- * slider (in the style of MakeMyTrip's offer cards): arrows, swipe, or trackpad to move.
+ * The most recent problem statements CII has approved that are still open, in a continuous marquee.
  */
 export const FeaturedProblemsSection: React.FC = () => {
   const { submissions, submissionsLoading } = useApp();
@@ -25,36 +24,27 @@ export const FeaturedProblemsSection: React.FC = () => {
   }, [submissions, now]);
 
   // ── Slider: which arrows can be used
-  const trackRef = useRef<HTMLUListElement>(null);
-  const [atStart, setAtStart] = useState(true);
-  const [atEnd, setAtEnd] = useState(true);
-  const updateEnds = useCallback(() => {
-    const el = trackRef.current;
-    if (!el) return;
-    setAtStart(el.scrollLeft <= 4);
-    setAtEnd(el.scrollLeft + el.clientWidth >= el.scrollWidth - 4);
-  }, []);
-  useEffect(() => {
-    const el = trackRef.current;
-    if (!el) return;
-    updateEnds();
-    el.addEventListener('scroll', updateEnds, { passive: true });
-    const observer = new ResizeObserver(updateEnds);
-    observer.observe(el);
-    return () => {
-      el.removeEventListener('scroll', updateEnds);
-      observer.disconnect();
-    };
-  }, [featured.length, submissionsLoading, updateEnds]);
+  const trackRef = useRef<HTMLDivElement>(null);
 
-  /** Moves the slider by about one screenful of cards. */
-  const slide = (direction: 1 | -1) => {
-    const el = trackRef.current;
-    if (!el) return;
-    const card = el.querySelector('li');
-    const step = card ? card.getBoundingClientRect().width + 20 : el.clientWidth * 0.8;
-    const perView = Math.max(1, Math.floor(el.clientWidth / step));
-    el.scrollBy({ left: direction * step * perView, behavior: 'smooth' });
+  // Keep the existing arrow controls useful by shifting the current marquee phase by one card.
+  const shiftMarquee = (direction: 1 | -1) => {
+    const track = trackRef.current;
+    const firstCard = track?.querySelector('li');
+    if (!track || !firstCard) return;
+    const animation = track.getAnimations()[0];
+    if (!animation) return;
+    const cycleWidth = track.scrollWidth / 2;
+    if (!cycleWidth) return;
+    const transform = getComputedStyle(track).transform;
+    const matrix = transform === 'none' ? new DOMMatrixReadOnly() : new DOMMatrixReadOnly(transform);
+    const currentOffset = -matrix.m41;
+    const step = firstCard.getBoundingClientRect().width + 20;
+    const nextOffset = ((currentOffset + direction * step) % cycleWidth + cycleWidth) % cycleWidth;
+    const timelineTime = Number(document.timeline.currentTime ?? performance.now());
+    const startTime = Number(animation?.startTime ?? timelineTime);
+    const elapsed = (timelineTime - startTime) / 1000;
+    const phase = nextOffset / cycleWidth;
+    track.style.animationDelay = `${elapsed - phase * 34}s`;
   };
 
   const arrowClass =
@@ -63,7 +53,7 @@ export const FeaturedProblemsSection: React.FC = () => {
   return (
     <section id="featured-problems" className="py-16 sm:py-24 bg-white border-y border-[#e8e4dc] scroll-mt-20">
       <div className="max-w-[1320px] mx-auto px-6 sm:px-8 lg:px-12">
-        {/* Heading, with the slider arrows on the right */}
+        {/* Heading, with navigation controls on the right */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-8">
           <div className="space-y-3 max-w-2xl">
             <p className="text-xs font-bold uppercase tracking-wider text-[#c48825]">Open now · Approved by CII</p>
@@ -83,11 +73,11 @@ export const FeaturedProblemsSection: React.FC = () => {
               View all <ArrowRight className="h-4 w-4" />
             </Link>
             {featured.length > 1 && (
-              <div className="hidden sm:flex items-center gap-2">
-                <button type="button" aria-label="Previous problem statements" disabled={atStart} onClick={() => slide(-1)} className={arrowClass}>
+              <div className="flex items-center gap-2">
+                <button type="button" aria-label="Previous problem statements" onClick={() => shiftMarquee(-1)} className={arrowClass}>
                   <ChevronLeft className="h-5 w-5" />
                 </button>
-                <button type="button" aria-label="More problem statements" disabled={atEnd} onClick={() => slide(1)} className={arrowClass}>
+                <button type="button" aria-label="More problem statements" onClick={() => shiftMarquee(1)} className={arrowClass}>
                   <ChevronRight className="h-5 w-5" />
                 </button>
               </div>
@@ -117,12 +107,15 @@ export const FeaturedProblemsSection: React.FC = () => {
             </Link>
           </div>
         ) : (
-          <div className="relative">
-            <ul
-              ref={trackRef}
-              aria-label="Featured problem statements"
-              className="flex gap-5 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-3 -mb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            >
+          <div className="cell-marquee-viewport featured-problem-marquee overflow-hidden py-1 [mask-image:linear-gradient(to_right,transparent,black_6%,black_94%,transparent)]">
+            <div ref={trackRef} className="cell-marquee flex w-max">
+              {[false, true].map((copy) => (
+                <ul
+                  key={copy ? 'copy' : 'original'}
+                  aria-label={copy ? undefined : 'Featured problem statements'}
+                  aria-hidden={copy || undefined}
+                  className="flex shrink-0 items-stretch gap-5 pr-5"
+                >
               {featured.map((problem, index) => {
                 const left = timeLeft(problem.additional.deadline, now);
                 const sector = problem.company.industrySector || problem.company.industryName || 'Industry challenge';
@@ -131,12 +124,13 @@ export const FeaturedProblemsSection: React.FC = () => {
                   .join(' · ');
                 return (
                   <li
-                    key={problem.id}
-                    className="snap-start shrink-0 w-[78%] sm:w-[300px]"
+                    key={`${copy ? 'copy-' : ''}${problem.id}`}
+                    className="featured-problem-card min-w-0 shrink-0"
                     aria-label={`${index + 1} of ${featured.length}`}
                   >
                     <Link
                       to={`/details/${problem.id}`}
+                      tabIndex={copy ? -1 : undefined}
                       state={{ from: '/' }}
                       className="group h-full flex flex-col bg-white border border-stone-200 rounded-2xl overflow-hidden hover:border-[#063028]/40 hover:shadow-md transition-all"
                     >
@@ -178,11 +172,9 @@ export const FeaturedProblemsSection: React.FC = () => {
                   </li>
                 );
               })}
-            </ul>
-            {/* Soft fade on the right while more cards follow */}
-            {!atEnd && (
-              <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-16 bg-gradient-to-l from-white to-transparent" />
-            )}
+                </ul>
+              ))}
+            </div>
           </div>
         )}
       </div>
